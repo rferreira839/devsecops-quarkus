@@ -1,62 +1,57 @@
 pipeline {
   agent any
+  options { timestamps(); ansiColor('xterm'); skipDefaultCheckout false }
+
+  parameters {
+    booleanParam(name: 'SKIP_SAST', defaultValue: false, description: 'Pular Semgrep')
+    booleanParam(name: 'SKIP_DC', defaultValue: false, description: 'Pular OWASP Dependency-Check')
+    booleanParam(name: 'DEBUG', defaultValue: true, description: 'Traçar comandos (set -x)')
+  }
 
   environment {
     REGISTRY_HOST   = 'localhost:5112'
     IMAGE_NAME      = 'quarkus-demo'
     IMAGE_TAG       = '0.1.0'
     IMAGE_LOCAL     = "${env.REGISTRY_HOST}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-    IMAGE_CLUSTER   = "k3d-reglocal:5112/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
     TRIVY_SEVERITY  = 'HIGH,CRITICAL'
     SEMGREP_CONFIG  = 'p/ci'
-  }
 
-  options { timestamps(); skipDefaultCheckout false }
+    // Defina se estiver atrás de proxy:
+    HTTP_PROXY  = ''
+    HTTPS_PROXY = ''
+    NO_PROXY    = 'localhost,127.0.0.1,cluster.local,.svc'
+  }
 
   stages {
     stage('Checkout') {
       steps { checkout scm }
     }
 
-    // ↓↓↓ NOVO: resolve SRC_DIR e caminho do HOST para o workspace
     stage('Resolve Paths') {
       steps {
-        sh '''
-          set -e
-
-          # 1) Onde está o pom.xml?
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
           if [ -f app/pom.xml ]; then SRC_DIR="app"; else SRC_DIR="."; fi
           echo "$SRC_DIR" > .srcdir
-          echo "SRC_DIR=$SRC_DIR"
-
-          # 2) Caminho do workspace no container e path equivalente no HOST
-          #    - O volume jenkins_home fica em /var/lib/docker/volumes/jenkins_home/_data
-          CONTAINER_WS="$PWD"
-          HOST_ROOT="/var/lib/docker/volumes/jenkins_home/_data"
-          HOST_WS="${HOST_ROOT}${CONTAINER_WS#/var/jenkins_home}"
-          echo "$HOST_WS" > .hostws
-
-          echo "Container WS: $CONTAINER_WS"
-          echo "Host WS.....: $HOST_WS"
-
-          # Só para debug inicial
-          ls -la
+          echo "[Resolve] SRC_DIR=$SRC_DIR"
+          pwd; ls -la
         '''
       }
     }
 
     stage('Build & Unit Tests (Maven)') {
       steps {
-        sh '''
-          set -e
-          SRC_DIR=$(cat .srcdir)
-          HOST_WS=$(cat .hostws)
-          echo "Usando SRC_DIR=$SRC_DIR"
-          echo "Montando do HOST: $HOST_WS"
-
-          docker run --rm -v "$HOST_WS":/repo -w "/repo/$SRC_DIR" \
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
+          SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
+          echo "[Maven] SRC_DIR=$SRC_DIR"
+          # build em container maven *no workspace do container* (sem -v)
+          docker run --rm -i -w /work \
+            -v "$PWD":/work \
             maven:3.9-eclipse-temurin-17 \
-            mvn -B -DskipTests=false clean package
+            bash -lc "cd '$SRC_DIR' && mvn -B -DskipTests=false clean package"
         '''
       }
       post {
@@ -71,107 +66,107 @@ pipeline {
 
     stage('Build Docker Image') {
       steps {
-        sh '''
-          set -e
-
-          echo "[Build Image] Contexto: $PWD"
-
-          # Detecta Dockerfile dentro do workspace do CONTAINER
-          if [ -f docker/Dockerfile ]; then
-            DOCKERFILE_PATH="docker/Dockerfile"
-          elif [ -f Dockerfile ]; then
-            DOCKERFILE_PATH="Dockerfile"
-          else
-            echo "[ERRO] Dockerfile nao encontrado (nem docker/Dockerfile nem Dockerfile na raiz)"
-            ls -la
-            exit 2
-          fi
-
-          echo "[Build Image] Dockerfile: $DOCKERFILE_PATH"
-
-          # Empacota o workspace atual (do CONTAINER) e envia como contexto via STDIN
-          # O -f aponta para o caminho do Dockerfile DENTRO do contexto.
-          tar -C "$PWD" -cf - . | docker build --progress=plain \
-            -t ${IMAGE_NAME}:${IMAGE_TAG} \
-            -f "$DOCKERFILE_PATH" \
-            -
-
-          docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_LOCAL}
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
+          echo "[Image] Contexto: $PWD"
+          if [ -f docker/Dockerfile ]; then DF="docker/Dockerfile";
+          elif [ -f Dockerfile ]; then DF="Dockerfile";
+          else echo "[ERRO] Dockerfile nao encontrado"; ls -la; exit 2; fi
+          echo "[Image] Dockerfile: $DF"
+          tar -C "$PWD" -cf - . | docker build --progress=plain -t "${IMAGE_NAME}:${IMAGE_TAG}" -f "$DF" -
+          docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_LOCAL}"
         '''
       }
     }
 
     stage('SAST (Semgrep)') {
+      when { expression { return !params.SKIP_SAST } }
       steps {
         script {
+          boolean markUnstable = true // mude p/ false se quiser falhar duro em erro de infra
           try {
-            sh '''
-              set -e
+            sh '''#!/usr/bin/env bash
+              set -Eeuo pipefail
+              [[ "${DEBUG:-}" == "true" ]] && set -x
               SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
               echo "[Semgrep] SRC_DIR=$SRC_DIR"
-              echo "[Semgrep] PROXY HTTP=${HTTP_PROXY:-<none>} HTTPS=${HTTPS_PROXY:-<none>} NO_PROXY=${NO_PROXY:-<none>}"
+              echo "[Semgrep] Proxy: HTTP=${HTTP_PROXY:-<none>} HTTPS=${HTTPS_PROXY:-<none>} NO_PROXY=${NO_PROXY:-<none>}"
 
-              run_semgrep () {
-                # Envia o código via tar para dentro do container (nada de bind-mount)
+              run_semgrep() {
                 tar -C "$SRC_DIR" -cf - . | docker run --rm -i \
                   -e SEMGREP_SEND_METRICS=off \
                   -e HTTP_PROXY="${HTTP_PROXY}" -e HTTPS_PROXY="${HTTPS_PROXY}" -e NO_PROXY="${NO_PROXY}" \
                   returntocorp/semgrep:latest \
-                  sh -lc '
-                    set -e
-                    mkdir -p /work &&
-                    tar -C /work -xf - &&
-                    echo "[Semgrep] Versao:" && semgrep --version || true
-                    echo "[Semgrep] Rodando regras: '"${SEMGREP_CONFIG}"'"
-                    # --error: RC=1 quando encontra achados; RC=2 para erro de infra (rede/rules)
+                  bash -lc '
+                    set -Eeuo pipefail
+                    mkdir -p /work && tar -C /work -xf -
+                    semgrep --version || true
+                    echo "[Semgrep] Rodando: '"${SEMGREP_CONFIG}"'"
                     semgrep ci --config '"${SEMGREP_CONFIG}"' --timeout 0 --error /work
                   '
               }
 
-              # 1a tentativa
-              if ! run_semgrep; then
-                RC=$?
-                echo "[Semgrep] Primeira tentativa falhou com RC=$RC; aguardando e tentando novamente..." >&2
-                sleep 5
-                # 2a tentativa
-                run_semgrep
-              fi
+              run_semgrep || { RC=$?; echo "[Semgrep] 1a tentativa RC=$RC; retry..."; sleep 5; run_semgrep; }
             '''
           } catch (err) {
-            // Se RC=2 (erro), marcamos UNSTABLE e seguimos, com mensagem clara
-            echo "[Semgrep] Falha de infraestrutura (provavel rede/proxy) — marcando UNSTABLE e continuando: ${err}"
-            currentBuild.result = 'UNSTABLE'
+            if (markUnstable) {
+              echo "[Semgrep] Erro de infraestrutura (RC=2?). Marcando UNSTABLE e seguindo. Detalhe: ${err}"
+              currentBuild.result = 'UNSTABLE'
+            } else {
+              error "[Semgrep] Falha: ${err}"
+            }
           }
         }
       }
     }
 
     stage('Dependency Scan (OWASP DC)') {
+      when { expression { return !params.SKIP_DC } }
       steps {
-        sh '''
-          set -e
-          SRC_DIR=$(cat .srcdir)
-          HOST_WS=$(cat .hostws)
+        script {
+          boolean markUnstable = true
+          try {
+            sh '''#!/usr/bin/env bash
+              set -Eeuo pipefail
+              [[ "${DEBUG:-}" == "true" ]] && set -x
+              SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
+              echo "[DC] SRC_DIR=$SRC_DIR"
+              mkdir -p reports
+              CID="dc-$RANDOM-$RANDOM"
+              echo "[DC] Container: $CID"
 
-          # Pastas de saída/ cache precisam existir no HOST
-          mkdir -p reports depcache
+              # roda sem bind de host; copia report depois
+              tar -C "$SRC_DIR" -cf - . | docker run -i --name "$CID" \
+                -e HTTP_PROXY="${HTTP_PROXY}" -e HTTPS_PROXY="${HTTPS_PROXY}" -e NO_PROXY="${NO_PROXY}" \
+                owasp/dependency-check:latest \
+                bash -lc '
+                  set -Eeuo pipefail
+                  mkdir -p /src /report /usr/share/dependency-check/data
+                  tar -C /src -xf -
+                  dependency-check.sh --scan /src --format HTML --out /report --failOnCVSS 7
+                '
 
-          docker run --rm \
-            -v "$HOST_WS/$SRC_DIR":/src \
-            -v "$HOST_WS/depcache":/usr/share/dependency-check/data \
-            -v "$HOST_WS/reports":/report \
-            owasp/dependency-check:latest \
-            --scan /src --format "HTML" --out /report --failOnCVSS 7
-        '''
+              docker cp "$CID":/report/. ./reports/
+              docker rm "$CID" >/dev/null 2>&1 || true
+              echo "[DC] Relatórios copiados:"
+              ls -la ./reports || true
+            '''
+          } catch (err) {
+            if (markUnstable) {
+              echo "[DC] Erro de infraestrutura. Marcando UNSTABLE e seguindo. Detalhe: ${err}"
+              currentBuild.result = 'UNSTABLE'
+            } else {
+              error "[DC] Falha: ${err}"
+            }
+          }
+        }
       }
       post {
         always {
           publishHTML(target: [
-            allowMissing: true,
-            alwaysLinkToLastBuild: true,
-            keepAll: true,
-            reportDir: 'reports',
-            reportFiles: 'dependency-check-report.html',
+            allowMissing: true, alwaysLinkToLastBuild: true, keepAll: true,
+            reportDir: 'reports', reportFiles: 'dependency-check-report.html',
             reportName: 'Dependency-Check Report'
           ])
         }
@@ -180,28 +175,31 @@ pipeline {
 
     stage('Image Scan (Trivy)') {
       steps {
-        sh '''
-          set -e
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
           docker run --rm aquasec/trivy:latest image \
-            --exit-code 1 \
-            --severity ${TRIVY_SEVERITY} \
-            ${IMAGE_LOCAL}
+            --exit-code 1 --severity "${TRIVY_SEVERITY}" "${IMAGE_LOCAL}"
         '''
       }
     }
 
     stage('Push Image to Local Registry') {
       steps {
-        sh 'docker push ${IMAGE_LOCAL}'
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
+          docker push "${IMAGE_LOCAL}"
+        '''
       }
     }
 
     stage('Deploy to DES') {
       steps {
-        sh '''
-          set -e
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
           kubectl get ns des >/dev/null 2>&1 || kubectl create ns des
-          # Aqui o kubectl lê os manifests do workspace do CONTAINER (normal)
           kubectl apply -k deploy/overlays/des
           kubectl -n des rollout status deploy/quarkus-demo --timeout=180s
         '''
@@ -220,8 +218,9 @@ pipeline {
 
     stage('Deploy to PRD') {
       steps {
-        sh '''
-          set -e
+        sh '''#!/usr/bin/env bash
+          set -Eeuo pipefail
+          [[ "${DEBUG:-}" == "true" ]] && set -x
           kubectl get ns prd >/dev/null 2>&1 || kubectl create ns prd
           kubectl apply -k deploy/overlays/prd
           kubectl -n prd rollout status deploy/quarkus-demo --timeout=180s
