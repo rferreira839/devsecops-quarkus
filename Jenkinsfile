@@ -105,16 +105,23 @@ pipeline {
       steps {
         sh '''
           set -e
-          SRC_DIR=$(cat .srcdir)
-          HOST_WS=$(cat .hostws)
+          SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
+          echo "[Semgrep] SRC_DIR=$SRC_DIR"
 
-          echo "Semgrep usando SRC_DIR=$SRC_DIR"
-          docker run --rm -v "$HOST_WS/$SRC_DIR":/src \
+          # Envia apenas a subpasta de código como tar para dentro do container
+          # e roda o semgrep lá. Sem mounts de host.
+          tar -C "$SRC_DIR" -cf - . | docker run --rm -i \
             returntocorp/semgrep:latest \
-            semgrep ci --config ${SEMGREP_CONFIG} --error
+            sh -lc '
+              mkdir -p /work &&
+              tar -C /work -xf - &&
+              echo "[Semgrep] Rodando regras: '"${SEMGREP_CONFIG}"'" &&
+              semgrep ci --config '"${SEMGREP_CONFIG}"' --error /work
+            '
         '''
       }
     }
+
 
     stage('Dependency Scan (OWASP DC)') {
       steps {
