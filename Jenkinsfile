@@ -74,28 +74,32 @@ pipeline {
         sh '''
           set -e
 
-          HOST_WS=$(cat .hostws)
-          echo "[Build Image] HOST_WS...............: $HOST_WS"
+          echo "[Build Image] Contexto: $PWD"
 
-          # Assumimos Dockerfile em docker/Dockerfile (ajuste aqui se o seu estiver na raiz)
-          DOCKERFILE="$HOST_WS/docker/Dockerfile"
-          echo "[Build Image] Usando DOCKERFILE.....: $DOCKERFILE"
-          echo "[Build Image] Contexto..............: $HOST_WS"
+          # Detecta Dockerfile dentro do workspace do CONTAINER
+          if [ -f docker/Dockerfile ]; then
+            DOCKERFILE_PATH="docker/Dockerfile"
+          elif [ -f Dockerfile ]; then
+            DOCKERFILE_PATH="Dockerfile"
+          else
+            echo "[ERRO] Dockerfile nao encontrado (nem docker/Dockerfile nem Dockerfile na raiz)"
+            ls -la
+            exit 2
+          fi
 
-          # Importante: não fazemos nenhum ls/test -f em caminhos do HOST aqui,
-          # porque esse shell roda no container do Jenkins. Quem enxerga o path é o daemon.
+          echo "[Build Image] Dockerfile: $DOCKERFILE_PATH"
 
-          export DOCKER_BUILDKIT=1
-          docker build --progress=plain \
+          # Empacota o workspace atual (do CONTAINER) e envia como contexto via STDIN
+          # O -f aponta para o caminho do Dockerfile DENTRO do contexto.
+          tar -C "$PWD" -cf - . | docker build --progress=plain \
             -t ${IMAGE_NAME}:${IMAGE_TAG} \
-            -f "$DOCKERFILE" \
-            "$HOST_WS"
+            -f "$DOCKERFILE_PATH" \
+            -
 
           docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_LOCAL}
         '''
       }
     }
-
     stage('SAST (Semgrep)') {
       steps {
         sh '''
