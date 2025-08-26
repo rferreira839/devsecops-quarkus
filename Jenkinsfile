@@ -11,15 +11,37 @@ pipeline {
     SEMGREP_CONFIG  = 'p/ci'
   }
 
-  options {
-    timestamps()
-    skipDefaultCheckout false
-  }
+  options { timestamps(); skipDefaultCheckout false }
 
   stages {
     stage('Checkout') {
+      steps { checkout scm }
+    }
+
+    // ↓↓↓ NOVO: resolve SRC_DIR e caminho do HOST para o workspace
+    stage('Resolve Paths') {
       steps {
-        checkout scm
+        sh '''
+          set -e
+
+          # 1) Onde está o pom.xml?
+          if [ -f app/pom.xml ]; then SRC_DIR="app"; else SRC_DIR="."; fi
+          echo "$SRC_DIR" > .srcdir
+          echo "SRC_DIR=$SRC_DIR"
+
+          # 2) Caminho do workspace no container e path equivalente no HOST
+          #    - O volume jenkins_home fica em /var/lib/docker/volumes/jenkins_home/_data
+          CONTAINER_WS="$PWD"
+          HOST_ROOT="/var/lib/docker/volumes/jenkins_home/_data"
+          HOST_WS="${HOST_ROOT}${CONTAINER_WS#/var/jenkins_home}"
+          echo "$HOST_WS" > .hostws
+
+          echo "Container WS: $CONTAINER_WS"
+          echo "Host WS.....: $HOST_WS"
+
+          # Só para debug inicial
+          ls -la
+        '''
       }
     }
 
@@ -27,13 +49,14 @@ pipeline {
       steps {
         sh '''
           set -e
-          if [ -f app/pom.xml ]; then SRC_DIR="app"; else SRC_DIR="."; fi
+          SRC_DIR=$(cat .srcdir)
+          HOST_WS=$(cat .hostws)
           echo "Usando SRC_DIR=$SRC_DIR"
+          echo "Montando do HOST: $HOST_WS"
 
-          docker run --rm -v "$PWD":/repo -w "/repo/$SRC_DIR" maven:3.9-eclipse-temurin-17 \
+          docker run --rm -v "$HOST_WS":/repo -w "/repo/$SRC_DIR" \
+            maven:3.9-eclipse-temurin-17 \
             mvn -B -DskipTests=false clean package
-
-          echo "$SRC_DIR" > .srcdir
         '''
       }
       post {
@@ -50,7 +73,13 @@ pipeline {
       steps {
         sh '''
           set -e
-          docker build -t ${IMAGE_NAME}:${IMAGE_TAG} -f docker/Dockerfile .
+          HOST_WS=$(cat .hostws)
+
+          # IMPORTANTE: quando usamos docker via /var/run/docker.sock,
+          # o "contexto" e o "-f" precisam apontar para caminhos do HOST
+          docker build -t ${IMAGE_NAME}:${IMAGE_TAG} \
+            -f "$HOST_WS/docker/Dockerfile" "$HOST_WS"
+
           docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_LOCAL}
         '''
       }
@@ -60,11 +89,12 @@ pipeline {
       steps {
         sh '''
           set -e
-          SRC_DIR="."
-          if [ -f .srcdir ]; then SRC_DIR=$(cat .srcdir); fi
-          echo "Semgrep usando SRC_DIR=$SRC_DIR"
+          SRC_DIR=$(cat .srcdir)
+          HOST_WS=$(cat .hostws)
 
-          docker run --rm -v "$PWD":/repo -w "/repo/$SRC_DIR" returntocorp/semgrep:latest \
+          echo "Semgrep usando SRC_DIR=$SRC_DIR"
+          docker run --rm -v "$HOST_WS/$SRC_DIR":/src \
+            returntocorp/semgrep:latest \
             semgrep ci --config ${SEMGREP_CONFIG} --error
         '''
       }
@@ -74,17 +104,18 @@ pipeline {
       steps {
         sh '''
           set -e
-          SRC_DIR="."
-          if [ -f .srcdir ]; then SRC_DIR=$(cat .srcdir); fi
-          echo "Dependency-Check usando SRC_DIR=$SRC_DIR"
+          SRC_DIR=$(cat .srcdir)
+          HOST_WS=$(cat .hostws)
 
+          # Pastas de saída/ cache precisam existir no HOST
           mkdir -p reports depcache
+
           docker run --rm \
-            -v "$PWD":/repo \
-            -v "$PWD/depcache":/usr/share/dependency-check/data \
-            -v "$PWD/reports":/report \
+            -v "$HOST_WS/$SRC_DIR":/src \
+            -v "$HOST_WS/depcache":/usr/share/dependency-check/data \
+            -v "$HOST_WS/reports":/report \
             owasp/dependency-check:latest \
-            --scan "/repo/$SRC_DIR" --format "HTML" --out /report --failOnCVSS 7
+            --scan /src --format "HTML" --out /report --failOnCVSS 7
         '''
       }
       post {
@@ -124,6 +155,7 @@ pipeline {
         sh '''
           set -e
           kubectl get ns des >/dev/null 2>&1 || kubectl create ns des
+          # Aqui o kubectl lê os manifests do workspace do CONTAINER (normal)
           kubectl apply -k deploy/overlays/des
           kubectl -n des rollout status deploy/quarkus-demo --timeout=180s
         '''
