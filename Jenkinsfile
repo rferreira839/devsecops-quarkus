@@ -76,50 +76,42 @@ pipeline {
 
           HOST_WS=$(cat .hostws)
           echo "[Build Image] HOST_WS...............: $HOST_WS"
-          echo "[Build Image] Dockerfile (host).....: $HOST_WS/docker/Dockerfile"
-          echo "[Build Image] App target (host).....: $HOST_WS/app/target/quarkus-app"
 
-          # 1) Checagens de sanidade (com mensagens claras)
-          if [ ! -d "$HOST_WS" ]; then
-            echo "[ERRO] HOST_WS nao existe: $HOST_WS"
+          # Tenta detectar onde está o Dockerfile: docker/Dockerfile (padrão) ou na raiz
+          DF1="$HOST_WS/docker/Dockerfile"
+          DF2="$HOST_WS/Dockerfile"
+
+          if [ -f "$DF1" ]; then
+            DOCKERFILE="$DF1"
+          elif [ -f "$DF2" ]; then
+            DOCKERFILE="$DF2"
+          else
+            echo "[ERRO] Dockerfile nao encontrado em:"
+            echo "       - $DF1"
+            echo "       - $DF2"
+            echo "[INFO] Conteudo de $HOST_WS :"
+            ls -la "$HOST_WS" | sed -n '1,200p' || true
+            echo "[INFO] Se houver pasta docker/:"
+            ls -la "$HOST_WS/docker" 2>/dev/null || true
             exit 2
           fi
 
-          if [ ! -f "$HOST_WS/docker/Dockerfile" ]; then
-            echo "[ERRO] Dockerfile nao encontrado em: $HOST_WS/docker/Dockerfile"
-            echo "[INFO] Conteudo de $HOST_WS/docker :"
-            ls -la "$HOST_WS/docker" || true
-            exit 2
-          fi
+          echo "[Build Image] Usando DOCKERFILE.....: $DOCKERFILE"
+          echo "[Build Image] Contexto..............: $HOST_WS"
 
-          if [ ! -d "$HOST_WS/app/target/quarkus-app" ]; then
-            echo "[ERRO] quarkus-app nao encontrado em: $HOST_WS/app/target/quarkus-app"
-            echo "[INFO] Listando $HOST_WS/app/target :"
-            ls -la "$HOST_WS/app/target" || true
-            exit 2
-          fi
+          # OBS: Como seu Dockerfile é multi-stage, NÃO exigimos app/target no host.
+          # O Stage 1 (maven) roda dentro do build.
 
-          echo "[INFO] Listando raiz do contexto:"
-          ls -la "$HOST_WS" | sed -n '1,200p'
-          echo "[INFO] Listando docker/:"
-          ls -la "$HOST_WS/docker" | sed -n '1,200p'
-          echo "[INFO] Listando app/target/:"
-          ls -la "$HOST_WS/app/target" | sed -n '1,200p'
-
-          # 2) Build propriamente dito (usando o caminho do HOST como contexto)
           export DOCKER_BUILDKIT=1
           docker build --progress=plain \
             -t ${IMAGE_NAME}:${IMAGE_TAG} \
-            -f "$HOST_WS/docker/Dockerfile" \
+            -f "$DOCKERFILE" \
             "$HOST_WS"
 
-          # 3) Tag para o registry local
           docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_LOCAL}
         '''
       }
     }
-
-
     stage('SAST (Semgrep)') {
       steps {
         sh '''
