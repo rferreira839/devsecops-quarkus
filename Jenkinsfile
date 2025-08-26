@@ -73,17 +73,52 @@ pipeline {
       steps {
         sh '''
           set -e
+
           HOST_WS=$(cat .hostws)
+          echo "[Build Image] HOST_WS...............: $HOST_WS"
+          echo "[Build Image] Dockerfile (host).....: $HOST_WS/docker/Dockerfile"
+          echo "[Build Image] App target (host).....: $HOST_WS/app/target/quarkus-app"
 
-          # IMPORTANTE: quando usamos docker via /var/run/docker.sock,
-          # o "contexto" e o "-f" precisam apontar para caminhos do HOST
-          docker build -t ${IMAGE_NAME}:${IMAGE_TAG} \
-            -f "$HOST_WS/docker/Dockerfile" "$HOST_WS"
+          # 1) Checagens de sanidade (com mensagens claras)
+          if [ ! -d "$HOST_WS" ]; then
+            echo "[ERRO] HOST_WS nao existe: $HOST_WS"
+            exit 2
+          fi
 
+          if [ ! -f "$HOST_WS/docker/Dockerfile" ]; then
+            echo "[ERRO] Dockerfile nao encontrado em: $HOST_WS/docker/Dockerfile"
+            echo "[INFO] Conteudo de $HOST_WS/docker :"
+            ls -la "$HOST_WS/docker" || true
+            exit 2
+          fi
+
+          if [ ! -d "$HOST_WS/app/target/quarkus-app" ]; then
+            echo "[ERRO] quarkus-app nao encontrado em: $HOST_WS/app/target/quarkus-app"
+            echo "[INFO] Listando $HOST_WS/app/target :"
+            ls -la "$HOST_WS/app/target" || true
+            exit 2
+          fi
+
+          echo "[INFO] Listando raiz do contexto:"
+          ls -la "$HOST_WS" | sed -n '1,200p'
+          echo "[INFO] Listando docker/:"
+          ls -la "$HOST_WS/docker" | sed -n '1,200p'
+          echo "[INFO] Listando app/target/:"
+          ls -la "$HOST_WS/app/target" | sed -n '1,200p'
+
+          # 2) Build propriamente dito (usando o caminho do HOST como contexto)
+          export DOCKER_BUILDKIT=1
+          docker build --progress=plain \
+            -t ${IMAGE_NAME}:${IMAGE_TAG} \
+            -f "$HOST_WS/docker/Dockerfile" \
+            "$HOST_WS"
+
+          # 3) Tag para o registry local
           docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_LOCAL}
         '''
       }
     }
+
 
     stage('SAST (Semgrep)') {
       steps {
