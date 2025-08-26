@@ -77,30 +77,13 @@ pipeline {
           HOST_WS=$(cat .hostws)
           echo "[Build Image] HOST_WS...............: $HOST_WS"
 
-          # Tenta detectar onde está o Dockerfile: docker/Dockerfile (padrão) ou na raiz
-          DF1="$HOST_WS/docker/Dockerfile"
-          DF2="$HOST_WS/Dockerfile"
-
-          if [ -f "$DF1" ]; then
-            DOCKERFILE="$DF1"
-          elif [ -f "$DF2" ]; then
-            DOCKERFILE="$DF2"
-          else
-            echo "[ERRO] Dockerfile nao encontrado em:"
-            echo "       - $DF1"
-            echo "       - $DF2"
-            echo "[INFO] Conteudo de $HOST_WS :"
-            ls -la "$HOST_WS" | sed -n '1,200p' || true
-            echo "[INFO] Se houver pasta docker/:"
-            ls -la "$HOST_WS/docker" 2>/dev/null || true
-            exit 2
-          fi
-
+          # Assumimos Dockerfile em docker/Dockerfile (ajuste aqui se o seu estiver na raiz)
+          DOCKERFILE="$HOST_WS/docker/Dockerfile"
           echo "[Build Image] Usando DOCKERFILE.....: $DOCKERFILE"
           echo "[Build Image] Contexto..............: $HOST_WS"
 
-          # OBS: Como seu Dockerfile é multi-stage, NÃO exigimos app/target no host.
-          # O Stage 1 (maven) roda dentro do build.
+          # Importante: não fazemos nenhum ls/test -f em caminhos do HOST aqui,
+          # porque esse shell roda no container do Jenkins. Quem enxerga o path é o daemon.
 
           export DOCKER_BUILDKIT=1
           docker build --progress=plain \
@@ -112,6 +95,7 @@ pipeline {
         '''
       }
     }
+
     stage('SAST (Semgrep)') {
       steps {
         sh '''
