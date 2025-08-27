@@ -27,13 +27,14 @@ pipeline {
 
     stage('Build (Maven)') {
       steps {
-        dir('app') {
-          sh '''
-            set -eux
-            docker run --rm -v "$PWD":/app -w /app maven:3.9-eclipse-temurin-17 \
-              mvn -B -DskipTests=false clean package
-          '''
-        }
+        sh '''
+          set -eux
+          docker run --rm \
+            --volumes-from jenkins \
+            -w /var/jenkins_home/workspace/devsecops-quarkus/app \
+            maven:3.9-eclipse-temurin-17 \
+            mvn -B -DskipTests=false clean package
+        '''
       }
     }
 
