@@ -2,13 +2,22 @@ pipeline {
   agent any
   options { timestamps() }
   parameters {
+    // Ambiente alvo do deploy (primeira opção = default)
+    choice(name: 'TARGET_ENV',
+          choices: ['des','prd'],
+          description: 'Ambiente de destino (padrão: des)')
+
+    // Gate opcional do Trivy
     choice(name: 'GATE_LEVEL',
           choices: ['none','critical','high+critical'],
           description: 'Nível que deve falhar o build se houver vulnerabilidades')
-    booleanParam(name: 'PROMOTE_TO_PRD', 
-                defaultValue: false, 
+
+    // Promoção automática após DES (com aprovação manual)
+    booleanParam(name: 'PROMOTE_TO_PRD',
+                defaultValue: false,
                 description: 'Após deploy em DES, promover automaticamente para PRD?')
   }
+
   environment {
     REGISTRY_PUSH = 'host.docker.internal:5112'     // push feito pelo Jenkins
     REGISTRY_PULL = 'k3d-registry.localhost:5000'   // como o cluster enxerga
