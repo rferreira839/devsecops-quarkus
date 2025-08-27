@@ -206,7 +206,11 @@ pipeline {
 
   post {
     success {
-      echo "DES atualizado com ${IMG_PULL}"
+      script {
+        def target = (params.TARGET_ENV ?: 'des').toUpperCase()
+        echo "${target} atualizado com ${env.IMG_PULL}"
+      }
     }
   }
+
 }
