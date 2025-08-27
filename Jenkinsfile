@@ -13,21 +13,30 @@ pipeline {
       steps {
         sh '''
           set -eux
-          # Se o deploy não existir ainda, aplica os manifests do DES
+
+          # Descobre o nome do container do Deployment (ex.: "quarkus")
+          CONTAINER=$(docker run --rm --user 0 --volumes-from jenkins \
+            -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
+            -o jsonpath='{.spec.template.spec.containers[0].name}')
+
+          # Se não existir o deploy ainda, aplica os manifests
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
             || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-                 bitnami/kubectl:1.30 apply -k k8s/overlays/des
+                bitnami/kubectl:1.30 apply -k k8s/overlays/des
 
-          # Atualiza a imagem e aguarda o rollout
+          # Atualiza a imagem usando o nome do container detectado
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo quarkus-demo=${IMAGE_FULL} --record
+            bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo ${CONTAINER}=${IMAGE_FULL}
 
+          # Aguarda rollout
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=120s
         '''
       }
     }
+
   }
   post {
     success { echo 'DES atualizado com sucesso.' }
