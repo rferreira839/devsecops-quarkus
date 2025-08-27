@@ -45,15 +45,40 @@ pipeline {
         sh '''#!/usr/bin/env bash
           set -Eeuo pipefail
           [[ "${DEBUG:-}" == "true" ]] && set -x
+
           SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
           echo "[Maven] SRC_DIR=$SRC_DIR"
-          # build em container maven *no workspace do container* (sem -v)
-          docker run --rm -i -w /work \
-            -v "$PWD":/work \
-            maven:3.9-eclipse-temurin-17 \
-            bash -lc "cd '$SRC_DIR' && mvn -B -DskipTests=false clean package"
+
+          # 1) Cria um container Maven efêmero e injeta o workspace via tar (sem bind de host)
+          CID="mvn-$RANDOM-$RANDOM"
+          tar -C "$PWD" -cf - . | docker run -i --name "$CID" maven:3.9-eclipse-temurin-17 \
+            bash -lc '
+              set -Eeuo pipefail
+              mkdir -p /work
+              tar -C /work -xf -
+              cd /work/'"$SRC_DIR"'
+              mvn -B -DskipTests=false clean package
+            '
+
+          # 2) Copia de volta o target/ para o workspace do Jenkins
+          mkdir -p "$SRC_DIR"
+          docker cp "$CID":/work/"$SRC_DIR"/target "$SRC_DIR"/
+          docker rm "$CID" >/dev/null 2>&1 || true
+
+          echo "[Maven] Conteudo de $SRC_DIR/target:"
+          ls -la "$SRC_DIR/target" || true
         '''
       }
+      post {
+        always {
+          script {
+            def srcdir = fileExists('.srcdir') ? readFile('.srcdir').trim() : '.'
+            junit allowEmptyResults: true, testResults: "${srcdir}/**/surefire-reports/*.xml"
+          }
+        }
+      }
+    }
+
       post {
         always {
           script {
