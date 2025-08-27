@@ -3,8 +3,8 @@ pipeline {
   options { timestamps() }
 
   environment {
-    REGISTRY_PUSH = 'host.docker.internal:5112'     // acessível do Jenkins
-    REGISTRY_PULL = 'k3d-registry.localhost:5000'   // acessível dentro do cluster k3d
+    REGISTRY_PUSH = 'host.docker.internal:5112'     // push feito pelo Jenkins
+    REGISTRY_PULL = 'k3d-registry.localhost:5000'   // como o cluster puxa
     IMAGE    = 'quarkus-demo'
     TAG      = "0.1.${env.BUILD_NUMBER}"
     IMG_PUSH = "${REGISTRY_PUSH}/${IMAGE}:${TAG}"
@@ -47,9 +47,7 @@ pipeline {
           docker build -t ${IMG_PUSH} \
             -f /var/jenkins_home/workspace/devsecops-quarkus/docker/Dockerfile \
               /var/jenkins_home/workspace/devsecops-quarkus
-          docker tag ${IMG_PUSH} ${IMG_PULL}
           docker push ${IMG_PUSH}
-          docker push ${IMG_PULL}
         '''
       }
     }
