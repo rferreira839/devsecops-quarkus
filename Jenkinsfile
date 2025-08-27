@@ -3,10 +3,12 @@ pipeline {
   options { timestamps() }
 
   environment {
-    REGISTRY = 'k3d-reglocal:5112'
+    REGISTRY_PUSH = 'host.docker.internal:5112'     // acessível do Jenkins
+    REGISTRY_PULL = 'k3d-registry.localhost:5000'   // acessível dentro do cluster k3d
     IMAGE    = 'quarkus-demo'
     TAG      = "0.1.${env.BUILD_NUMBER}"
-    IMAGE_FULL = "${REGISTRY}/${IMAGE}:${TAG}"
+    IMG_PUSH = "${REGISTRY_PUSH}/${IMAGE}:${TAG}"
+    IMG_PULL = "${REGISTRY_PULL}/${IMAGE}:${TAG}"
     KCFG     = '/var/jenkins_home/.kube/config'
   }
 
@@ -42,10 +44,12 @@ pipeline {
       steps {
         sh '''
           set -eux
-          docker build -t ${IMAGE_FULL} \
+          docker build -t ${IMG_PUSH} \
             -f /var/jenkins_home/workspace/devsecops-quarkus/docker/Dockerfile \
               /var/jenkins_home/workspace/devsecops-quarkus
-          docker push ${IMAGE_FULL}
+          docker tag ${IMG_PUSH} ${IMG_PULL}
+          docker push ${IMG_PUSH}
+          docker push ${IMG_PULL}
         '''
       }
     }
