@@ -52,14 +52,32 @@ pipeline {
       }
     }
 
+    stage('Trivy Warmup (cache DB)') {
+      steps {
+        sh '''
+          set -eux
+          # baixa e guarda os DBs num volume persistente (acelera execuções seguintes)
+          docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest \
+            --download-db-only --no-progress
+          docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest \
+            --download-java-db-only --no-progress
+        '''
+      }
+    }
+
     stage('Scan Image (Trivy)') {
+      options { timeout(time: 25, unit: 'MINUTES') } // margem confortável
       steps {
         sh '''
           set -eux
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
+            -v trivy-cache:/root/.cache/ \
+            -e TRIVY_OFFLINE_SCAN=true \
             aquasec/trivy:latest image \
+            --scanners vuln \
             --severity HIGH,CRITICAL \
+            --timeout 20m \
             --exit-code 0 \
             --no-progress ${IMG_PUSH}
         '''
