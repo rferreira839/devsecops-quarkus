@@ -85,7 +85,7 @@ pipeline {
 
           # Atualiza a imagem e aguarda o rollout
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo ${CONTAINER}=${IMAGE_FULL}
+            bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo ${CONTAINER}=${IMG_PULL}
 
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=180s
