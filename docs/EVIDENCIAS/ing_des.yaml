@@ -1,0 +1,31 @@
+﻿apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{"kubernetes.io/ingress.class":"traefik"},"name":"quarkus-demo","namespace":"des"},"spec":{"rules":[{"host":"localhost","http":{"paths":[{"backend":{"service":{"name":"quarkus-demo","port":{"number":80}}},"path":"/","pathType":"Prefix"}]}}]}}
+    kubernetes.io/ingress.class: traefik
+  creationTimestamp: "2025-08-21T00:30:22Z"
+  generation: 1
+  name: quarkus-demo
+  namespace: des
+  resourceVersion: "44574"
+  uid: d32800ca-c420-42ab-ba2f-0f89a115bc64
+spec:
+  rules:
+  - host: localhost
+    http:
+      paths:
+      - backend:
+          service:
+            name: quarkus-demo
+            port:
+              number: 80
+        path: /
+        pathType: Prefix
+status:
+  loadBalancer:
+    ingress:
+    - ip: 172.19.0.4
+    - ip: 172.19.0.5
+    - ip: 172.19.0.6

@@ -12,4 +12,9 @@ ENV QUARKUS_PROFILE=prod \
 WORKDIR /app
 COPY --from=build /workspace/target/quarkus-app/ ./
 EXPOSE 8080
-ENTRYPOINT ["java","-jar","quarkus-run.jar"]
+#ENTRYPOINT ["java","-jar","quarkus-run.jar"]
+#ENTRYPOINT ["java", "-jar", "quarkus-run.jar"]
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar quarkus-run.jar"]
+
+
+

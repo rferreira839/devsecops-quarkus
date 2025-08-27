@@ -1,0 +1,21 @@
+﻿NAME                                READY   STATUS    RESTARTS   AGE     IP           NODE                     NOMINATED NODE   READINESS GATES
+pod/quarkus-demo-576cc5cb6b-ljtsr   1/1     Running   0          2m36s   10.42.2.30   k3d-devsecops-server-0   <none>           <none>
+
+NAME                   TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)   AGE     SELECTOR
+service/quarkus-demo   ClusterIP   10.43.183.129   <none>        80/TCP    6d19h   app=quarkus-demo
+
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE     CONTAINERS   IMAGES                                            SELECTOR
+deployment.apps/quarkus-demo   1/1     1            1           6d19h   quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.64   app=quarkus-demo
+
+NAME                                      DESIRED   CURRENT   READY   AGE     CONTAINERS   IMAGES                                            SELECTOR
+replicaset.apps/quarkus-demo-5764d76cdf   0         0         0       5h12m   quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.51   app=quarkus-demo,pod-template-hash=5764d76cdf
+replicaset.apps/quarkus-demo-576cc5cb6b   1         1         1       2m36s   quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.64   app=quarkus-demo,pod-template-hash=576cc5cb6b
+replicaset.apps/quarkus-demo-57b784f5f9   0         0         0       4h6m    quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.53   app=quarkus-demo,pod-template-hash=57b784f5f9
+replicaset.apps/quarkus-demo-58987d9cd6   0         0         0       4h9m    quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.52   app=quarkus-demo,pod-template-hash=58987d9cd6
+replicaset.apps/quarkus-demo-596bc57789   0         0         0       151m    quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.64   app=quarkus-demo,pod-template-hash=596bc57789
+replicaset.apps/quarkus-demo-5f56f4d9c7   0         0         0       177m    quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.60   app=quarkus-demo,pod-template-hash=5f56f4d9c7
+replicaset.apps/quarkus-demo-5fb66789d8   0         0         0       3h16m   quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.58   app=quarkus-demo,pod-template-hash=5fb66789d8
+replicaset.apps/quarkus-demo-64f9f8b7f6   0         0         0       175m    quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.61   app=quarkus-demo,pod-template-hash=64f9f8b7f6
+replicaset.apps/quarkus-demo-68dcd99499   0         0         0       3h18m   quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.57   app=quarkus-demo,pod-template-hash=68dcd99499
+replicaset.apps/quarkus-demo-786894dc7    0         0         0       3h26m   quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.55   app=quarkus-demo,pod-template-hash=786894dc7
+replicaset.apps/quarkus-demo-7b66787ffd   0         0         0       156m    quarkus      k3d-registry.localhost:5000/quarkus-demo:0.1.63   app=quarkus-demo,pod-template-hash=7b66787ffd

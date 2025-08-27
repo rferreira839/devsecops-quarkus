@@ -1,0 +1,7 @@
+﻿NAME              STATUS   AGE
+default           Active   6d19h
+des               Active   6d19h
+kube-node-lease   Active   6d19h
+kube-public       Active   6d19h
+kube-system       Active   6d19h
+prd               Active   6d19h

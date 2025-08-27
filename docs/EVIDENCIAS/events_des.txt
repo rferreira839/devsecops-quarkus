@@ -1,0 +1,10 @@
+﻿LAST SEEN   TYPE     REASON              OBJECT                               MESSAGE
+2m37s       Normal   Scheduled           pod/quarkus-demo-576cc5cb6b-ljtsr    Successfully assigned des/quarkus-demo-576cc5cb6b-ljtsr to k3d-devsecops-server-0
+2m38s       Normal   SuccessfulCreate    replicaset/quarkus-demo-576cc5cb6b   Created pod: quarkus-demo-576cc5cb6b-ljtsr
+2m38s       Normal   ScalingReplicaSet   deployment/quarkus-demo              Scaled up replica set quarkus-demo-576cc5cb6b to 1
+2m37s       Normal   Pulled              pod/quarkus-demo-576cc5cb6b-ljtsr    Container image "k3d-registry.localhost:5000/quarkus-demo:0.1.64" already present on machine
+2m37s       Normal   Created             pod/quarkus-demo-576cc5cb6b-ljtsr    Created container quarkus
+2m37s       Normal   Started             pod/quarkus-demo-576cc5cb6b-ljtsr    Started container quarkus
+2m37s       Normal   Killing             pod/quarkus-demo-596bc57789-s9zjk    Stopping container quarkus
+2m37s       Normal   SuccessfulDelete    replicaset/quarkus-demo-596bc57789   Deleted pod: quarkus-demo-596bc57789-s9zjk
+2m37s       Normal   ScalingReplicaSet   deployment/quarkus-demo              Scaled down replica set quarkus-demo-596bc57789 to 0 from 1

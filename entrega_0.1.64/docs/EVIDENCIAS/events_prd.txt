@@ -1,0 +1,19 @@
+﻿LAST SEEN   TYPE     REASON              OBJECT                               MESSAGE
+110s        Normal   Scheduled           pod/quarkus-demo-6f8685dc57-6ksk6    Successfully assigned prd/quarkus-demo-6f8685dc57-6ksk6 to k3d-devsecops-agent-0
+109s        Normal   Scheduled           pod/quarkus-demo-6f8685dc57-2ss5t    Successfully assigned prd/quarkus-demo-6f8685dc57-2ss5t to k3d-devsecops-server-0
+110s        Normal   Created             pod/quarkus-demo-6f8685dc57-6ksk6    Created container quarkus
+110s        Normal   ScalingReplicaSet   deployment/quarkus-demo              Scaled up replica set quarkus-demo-6f8685dc57 to 1
+110s        Normal   SuccessfulCreate    replicaset/quarkus-demo-6f8685dc57   Created pod: quarkus-demo-6f8685dc57-6ksk6
+110s        Normal   Started             pod/quarkus-demo-6f8685dc57-6ksk6    Started container quarkus
+110s        Normal   Pulled              pod/quarkus-demo-6f8685dc57-6ksk6    Container image "k3d-registry.localhost:5000/quarkus-demo:0.1.64" already present on machine
+109s        Normal   Pulled              pod/quarkus-demo-6f8685dc57-2ss5t    Container image "k3d-registry.localhost:5000/quarkus-demo:0.1.64" already present on machine
+109s        Normal   Killing             pod/quarkus-demo-596bc57789-w8ft9    Stopping container quarkus
+109s        Normal   Created             pod/quarkus-demo-6f8685dc57-2ss5t    Created container quarkus
+109s        Normal   SuccessfulCreate    replicaset/quarkus-demo-6f8685dc57   Created pod: quarkus-demo-6f8685dc57-2ss5t
+109s        Normal   SuccessfulDelete    replicaset/quarkus-demo-596bc57789   Deleted pod: quarkus-demo-596bc57789-w8ft9
+109s        Normal   ScalingReplicaSet   deployment/quarkus-demo              Scaled down replica set quarkus-demo-596bc57789 to 1 from 2
+109s        Normal   ScalingReplicaSet   deployment/quarkus-demo              Scaled up replica set quarkus-demo-6f8685dc57 to 2 from 1
+108s        Normal   Started             pod/quarkus-demo-6f8685dc57-2ss5t    Started container quarkus
+108s        Normal   Killing             pod/quarkus-demo-596bc57789-qjms9    Stopping container quarkus
+108s        Normal   SuccessfulDelete    replicaset/quarkus-demo-596bc57789   Deleted pod: quarkus-demo-596bc57789-qjms9
+108s        Normal   ScalingReplicaSet   deployment/quarkus-demo              Scaled down replica set quarkus-demo-596bc57789 to 0 from 1

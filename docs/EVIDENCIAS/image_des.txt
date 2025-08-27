@@ -1,0 +1,1 @@
+﻿k3d-registry.localhost:5000/quarkus-demo:0.1.64
