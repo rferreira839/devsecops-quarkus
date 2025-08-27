@@ -155,13 +155,10 @@ pipeline {
         '''
       }
     }
-
-  }
     stage('Aprovar promoção para PRD') {
       when { expression { return (params.PROMOTE_TO_PRD && (params.TARGET_ENV == 'des')) } }
       steps {
         script {
-          // janela de aprovação manual (timeout = 15 min)
           timeout(time: 15, unit: 'MINUTES') {
             input message: "Promover ${env.IMG_PULL} para PRD?"
           }
@@ -178,18 +175,15 @@ pipeline {
           KCFG="${KCFG:-/var/jenkins_home/.kube/config}"
           WS="${WORKSPACE}"
 
-          # Garante manifests aplicados (idempotente)
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n "$NS" get deploy/quarkus-demo \
             || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
                 bitnami/kubectl:1.30 apply -k "$WS/k8s/overlays/$NS"
 
-          # Descobre o nome do container (ex.: "quarkus")
           CONTAINER=$(docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n "$NS" get deploy/quarkus-demo \
             -o jsonpath='{.spec.template.spec.containers[0].name}')
 
-          # Usa a MESMA imagem que já foi implantada em DES (IMG_PULL aponta para k3d-registry.localhost:5000/...:tag)
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n "$NS" set image deploy/quarkus-demo ${CONTAINER}=${IMG_PULL}
 
@@ -198,6 +192,8 @@ pipeline {
         '''
       }
     }
+
+  }
 
   post {
     success {
