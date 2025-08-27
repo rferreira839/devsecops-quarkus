@@ -1,18 +1,74 @@
 pipeline {
   agent any
   options { timestamps() }
+
   environment {
-    IMAGE_FULL = 'k3d-reglocal:5112/quarkus-demo:0.1.0'
-    KCFG       = '/var/jenkins_home/.kube/config'
+    REGISTRY = 'k3d-reglocal:5112'
+    IMAGE    = 'quarkus-demo'
+    TAG      = "0.1.${env.BUILD_NUMBER}"
+    IMAGE_FULL = "${REGISTRY}/${IMAGE}:${TAG}"
+    KCFG     = '/var/jenkins_home/.kube/config'
   }
+
   stages {
     stage('Checkout') {
       steps { checkout scm }
     }
+
+    stage('Pre-check') {
+      steps {
+        sh '''
+          set -eux
+          test -f app/pom.xml
+          echo "pom.xml OK"
+        '''
+      }
+    }
+
+    stage('Build (Maven)') {
+      steps {
+        dir('app') {
+          sh '''
+            set -eux
+            docker run --rm -v "$PWD":/app -w /app maven:3.9-eclipse-temurin-17 \
+              mvn -B -DskipTests=false clean package
+          '''
+        }
+      }
+    }
+
+    stage('Build & Push Docker Image') {
+      steps {
+        sh '''
+          set -eux
+          docker build -t ${IMAGE_FULL} .
+          docker push ${IMAGE_FULL}
+        '''
+      }
+    }
+
+    stage('Scan Image (Trivy)') {
+      steps {
+        sh '''
+          set -eux
+          docker run --rm aquasec/trivy:latest image \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
+            --no-progress ${IMAGE_FULL}
+        '''
+      }
+    }
+
     stage('Deploy DES') {
       steps {
         sh '''
           set -eux
+
+          # Garante manifests aplicados (se necessário)
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
+            || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+                 bitnami/kubectl:1.30 apply -k k8s/overlays/des
 
           # Descobre o nome do container do Deployment (ex.: "quarkus")
           CONTAINER=$(docker run --rm --user 0 --volumes-from jenkins \
@@ -20,25 +76,21 @@ pipeline {
             bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
             -o jsonpath='{.spec.template.spec.containers[0].name}')
 
-          # Se não existir o deploy ainda, aplica os manifests
-          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
-            || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-                bitnami/kubectl:1.30 apply -k k8s/overlays/des
-
-          # Atualiza a imagem usando o nome do container detectado
+          # Atualiza a imagem e aguarda o rollout
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo ${CONTAINER}=${IMAGE_FULL}
 
-          # Aguarda rollout
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=120s
+            bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=180s
         '''
       }
     }
-
   }
+
   post {
-    success { echo 'DES atualizado com sucesso.' }
+    success {
+      echo "DES atualizado com ${IMAGE_FULL}"
+      echo "Para acessar: com port-forward -> curl -H 'Host: localhost' http://127.0.0.1:18080/hello"
+    }
   }
 }
