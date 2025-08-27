@@ -59,7 +59,7 @@ pipeline {
           docker run --rm aquasec/trivy:latest image \
             --severity HIGH,CRITICAL \
             --exit-code 0 \
-            --no-progress ${IMAGE_FULL}
+            --no-progress ${IMG_PUSH}
         '''
       }
     }
