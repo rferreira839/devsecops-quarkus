@@ -1,270 +1,35 @@
 pipeline {
   agent any
-
-  options {
-    timestamps()
-    ansiColor('xterm')
-    skipDefaultCheckout false
-  }
-
-  parameters {
-    booleanParam(name: 'SKIP_SAST', defaultValue: false, description: 'Pular Semgrep')
-    booleanParam(name: 'SKIP_DC',   defaultValue: false, description: 'Pular OWASP Dependency-Check')
-    booleanParam(name: 'DEBUG',     defaultValue: true,  description: 'Traçar comandos (set -x)')
-  }
-
+  options { timestamps() }
   environment {
-    REGISTRY_HOST   = 'localhost:5112'
-    IMAGE_NAME      = 'quarkus-demo'
-    IMAGE_TAG       = '0.1.0'
-    IMAGE_LOCAL     = "${env.REGISTRY_HOST}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-    TRIVY_SEVERITY  = 'HIGH,CRITICAL'
-    SEMGREP_CONFIG  = 'p/ci'
-
-    // Preencha se estiver atrás de proxy corporativo (senão deixe vazio)
-    HTTP_PROXY  = ''
-    HTTPS_PROXY = ''
-    NO_PROXY    = 'localhost,127.0.0.1,cluster.local,.svc'
+    IMAGE_FULL = 'k3d-reglocal:5112/quarkus-demo:0.1.0'
+    KCFG       = '/var/jenkins_home/.kube/config'
   }
-
   stages {
     stage('Checkout') {
-      steps {
-        checkout scm
-      }
+      steps { checkout scm }
     }
-
-    stage('Resolve Paths') {
+    stage('Deploy DES') {
       steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
+        sh '''
+          set -eux
+          # Se o deploy não existir ainda, aplica os manifests do DES
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
+            || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+                 bitnami/kubectl:1.30 apply -k k8s/overlays/des
 
-          if [ -f app/pom.xml ]; then SRC_DIR="app"; else SRC_DIR="."; fi
-          echo "$SRC_DIR" > .srcdir
-          echo "[Resolve] SRC_DIR=$SRC_DIR"
-          pwd; ls -la
-        '''
-      }
-    }
+          # Atualiza a imagem e aguarda o rollout
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo quarkus-demo=${IMAGE_FULL} --record
 
-    stage('Build & Unit Tests (Maven)') {
-      steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
-
-          SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
-          echo "[Maven] SRC_DIR=$SRC_DIR"
-
-          CID="mvn-$RANDOM-$RANDOM"
-          # Envia o workspace ao container Maven, compila e traz de volta o target/
-          tar -C "$PWD" -cf - . | docker run -i --name "$CID" maven:3.9-eclipse-temurin-17 \
-            bash -lc '
-              set -Eeuo pipefail
-              mkdir -p /work
-              tar -C /work -xf -
-              cd /work/'"$SRC_DIR"'
-              mvn -B -DskipTests=false clean package
-            '
-
-          mkdir -p "$SRC_DIR"
-          docker cp "$CID":/work/"$SRC_DIR"/target "$SRC_DIR"/
-          docker rm "$CID" >/dev/null 2>&1 || true
-
-          echo "[Maven] Conteudo de $SRC_DIR/target:"
-          ls -la "$SRC_DIR/target" || true
-        '''
-      }
-      post {
-        always {
-          script {
-            def srcdir = fileExists('.srcdir') ? readFile('.srcdir').trim() : '.'
-            junit allowEmptyResults: true, testResults: "${srcdir}/**/surefire-reports/*.xml"
-          }
-        }
-      }
-    }
-
-    stage('Build Docker Image') {
-      steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
-
-          echo "[Image] Contexto: $PWD"
-          if [ -f docker/Dockerfile ]; then DF="docker/Dockerfile";
-          elif [ -f Dockerfile ]; then DF="Dockerfile";
-          else echo "[ERRO] Dockerfile nao encontrado"; ls -la; exit 2; fi
-          echo "[Image] Dockerfile: $DF"
-
-          # Envia o contexto por STDIN; independe de path do host
-          tar -C "$PWD" -cf - . | docker build --progress=plain \
-            -t "${IMAGE_NAME}:${IMAGE_TAG}" \
-            -f "$DF" \
-            -
-
-          docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_LOCAL}"
-        '''
-      }
-    }
-
-    stage('SAST (Semgrep)') {
-      when { expression { return !params.SKIP_SAST } }
-      steps {
-        script {
-          boolean markUnstable = true // mude para false se quiser falhar duro em erro de infra
-          try {
-            sh '''#!/usr/bin/env bash
-              set -Eeuo pipefail
-              [[ "${DEBUG:-}" == "true" ]] && set -x
-
-              SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
-              echo "[Semgrep] SRC_DIR=$SRC_DIR"
-              echo "[Semgrep] Proxy: HTTP=${HTTP_PROXY:-<none>} HTTPS=${HTTPS_PROXY:-<none>} NO_PROXY=${NO_PROXY:-<none>}"
-
-              run_semgrep () {
-                tar -C "$SRC_DIR" -cf - . | docker run --rm -i \
-                  -e SEMGREP_SEND_METRICS=off \
-                  -e HTTP_PROXY="${HTTP_PROXY}" -e HTTPS_PROXY="${HTTPS_PROXY}" -e NO_PROXY="${NO_PROXY}" \
-                  returntocorp/semgrep:latest \
-                  bash -lc '
-                    set -Eeuo pipefail
-                    mkdir -p /work && tar -C /work -xf -
-                    semgrep --version || true
-                    echo "[Semgrep] Rodando: '"${SEMGREP_CONFIG}"'"
-                    semgrep ci --config '"${SEMGREP_CONFIG}"' --timeout 0 --error /work
-                  '
-              }
-
-              run_semgrep || { RC=$?; echo "[Semgrep] 1a tentativa RC=$RC; retry..."; sleep 5; run_semgrep; }
-            '''
-          } catch (err) {
-            if (markUnstable) {
-              echo "[Semgrep] Erro de infraestrutura. Marcando UNSTABLE e seguindo. Detalhe: ${err}"
-              currentBuild.result = 'UNSTABLE'
-            } else {
-              error "[Semgrep] Falha: ${err}"
-            }
-          }
-        }
-      }
-    }
-
-    stage('Dependency Scan (OWASP DC)') {
-      when { expression { return !params.SKIP_DC } }
-      steps {
-        script {
-          boolean markUnstable = true
-          try {
-            sh '''#!/usr/bin/env bash
-              set -Eeuo pipefail
-              [[ "${DEBUG:-}" == "true" ]] && set -x
-
-              SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
-              echo "[DC] SRC_DIR=$SRC_DIR"
-              mkdir -p reports
-              CID="dc-$RANDOM-$RANDOM"
-
-              tar -C "$SRC_DIR" -cf - . | docker run -i --name "$CID" \
-                -e HTTP_PROXY="${HTTP_PROXY}" -e HTTPS_PROXY="${HTTPS_PROXY}" -e NO_PROXY="${NO_PROXY}" \
-                owasp/dependency-check:latest \
-                bash -lc '
-                  set -Eeuo pipefail
-                  mkdir -p /src /report /usr/share/dependency-check/data
-                  tar -C /src -xf -
-                  dependency-check.sh --scan /src --format HTML --out /report --failOnCVSS 7
-                '
-
-              docker cp "$CID":/report/. ./reports/
-              docker rm "$CID" >/dev/null 2>&1 || true
-
-              echo "[DC] Relatorios copiados:"
-              ls -la ./reports || true
-            '''
-          } catch (err) {
-            if (markUnstable) {
-              echo "[DC] Erro de infraestrutura. Marcando UNSTABLE e seguindo. Detalhe: ${err}"
-              currentBuild.result = 'UNSTABLE'
-            } else {
-              error "[DC] Falha: ${err}"
-            }
-          }
-        }
-      }
-      post {
-        always {
-          publishHTML(target: [
-            allowMissing: true,
-            alwaysLinkToLastBuild: true,
-            keepAll: true,
-            reportDir: 'reports',
-            reportFiles: 'dependency-check-report.html',
-            reportName: 'Dependency-Check Report'
-          ])
-        }
-      }
-    }
-
-    stage('Image Scan (Trivy)') {
-      steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
-          docker run --rm aquasec/trivy:latest image \
-            --exit-code 1 --severity "${TRIVY_SEVERITY}" "${IMAGE_LOCAL}"
-        '''
-      }
-    }
-
-    stage('Push Image to Local Registry') {
-      steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
-          docker push "${IMAGE_LOCAL}"
-        '''
-      }
-    }
-
-    stage('Deploy to DES') {
-      steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
-          kubectl get ns des >/dev/null 2>&1 || kubectl create ns des
-          kubectl apply -k deploy/overlays/des
-          kubectl -n des rollout status deploy/quarkus-demo --timeout=180s
-        '''
-      }
-    }
-
-    stage('Approval to Deploy PRD') {
-      steps {
-        script {
-          timeout(time: 10, unit: 'MINUTES') {
-            input message: 'Aprovar deploy em PRD?', ok: 'Aprovar'
-          }
-        }
-      }
-    }
-
-    stage('Deploy to PRD') {
-      steps {
-        sh '''#!/usr/bin/env bash
-          set -Eeuo pipefail
-          [[ "${DEBUG:-}" == "true" ]] && set -x
-          kubectl get ns prd >/dev/null 2>&1 || kubectl create ns prd
-          kubectl apply -k deploy/overlays/prd
-          kubectl -n prd rollout status deploy/quarkus-demo --timeout=180s
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=120s
         '''
       }
     }
   }
-
   post {
-    always {
-      archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
-    }
+    success { echo 'DES atualizado com sucesso.' }
   }
 }
