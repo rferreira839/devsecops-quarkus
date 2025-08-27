@@ -90,7 +90,7 @@ pipeline {
       steps {
         sh '''
           set -eux
-          NS="${TARGET_ENV}"
+          NS="${TARGET_ENV:-des}"
           WS="$WORKSPACE"
 
           # Garante que os manifests do ambiente existem (aplica se ainda não)
