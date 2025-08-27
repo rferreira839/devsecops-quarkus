@@ -1,7 +1,9 @@
 pipeline {
   agent any
   options { timestamps() }
-
+  parameters {
+    choice(name: 'TARGET_ENV', choices: ['des','prd'], description: 'Ambiente de destino')
+  }
   environment {
     REGISTRY_PUSH = 'host.docker.internal:5112'     // push feito pelo Jenkins
     REGISTRY_PULL = 'k3d-registry.localhost:5000'   // como o cluster enxerga
@@ -84,32 +86,34 @@ pipeline {
       }
     }
 
-    stage('Deploy DES') {
+    stage('Deploy') {
       steps {
         sh '''
           set -eux
+          NS="${TARGET_ENV}"
           WS="$WORKSPACE"
 
-          # Garante manifests aplicados se faltar o deploy
+          # Garante que os manifests do ambiente existem (aplica se ainda não)
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
+            bitnami/kubectl:1.30 -n "$NS" get deploy/quarkus-demo \
             || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-                 bitnami/kubectl:1.30 apply -k "$WS/k8s/overlays/des"
+                bitnami/kubectl:1.30 apply -k "$WS/k8s/overlays/$NS"
 
           # Descobre o nome do container (ex.: "quarkus")
           CONTAINER=$(docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
+            bitnami/kubectl:1.30 -n "$NS" get deploy/quarkus-demo \
             -o jsonpath='{.spec.template.spec.containers[0].name}')
 
-          # Atualiza a imagem (referência que o cluster enxerga) e aguarda rollout
+          # Atualiza a imagem (referência que o CLUSTER enxerga) e aguarda o rollout
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo ${CONTAINER}=${IMG_PULL}
+            bitnami/kubectl:1.30 -n "$NS" set image deploy/quarkus-demo ${CONTAINER}=${IMG_PULL}
 
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-            bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=180s
+            bitnami/kubectl:1.30 -n "$NS" rollout status deploy/quarkus-demo --timeout=180s
         '''
       }
     }
+
   }
 
   post {
