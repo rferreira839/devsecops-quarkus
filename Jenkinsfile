@@ -71,11 +71,14 @@ pipeline {
         sh '''
           set -eux
 
-          # Garante manifests aplicados (se necessário)
+          # Caminho absoluto do repo dentro do container do Jenkins
+          WS="/var/jenkins_home/workspace/devsecops-quarkus"
+
+          # Garante que o Deployment existe (se não, aplica os manifests do DES)
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
             || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
-                 bitnami/kubectl:1.30 apply -k k8s/overlays/des
+                bitnami/kubectl:1.30 apply -k "$WS/k8s/overlays/des"
 
           # Descobre o nome do container do Deployment (ex.: "quarkus")
           CONTAINER=$(docker run --rm --user 0 --volumes-from jenkins \
@@ -83,16 +86,16 @@ pipeline {
             bitnami/kubectl:1.30 -n des get deploy/quarkus-demo \
             -o jsonpath='{.spec.template.spec.containers[0].name}')
 
-          # Atualiza a imagem e aguarda o rollout
+          # Atualiza a imagem usando a referência que o CLUSTER enxerga (IMG_PULL)
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des set image deploy/quarkus-demo ${CONTAINER}=${IMG_PULL}
 
+          # Aguarda o rollout
           docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
             bitnami/kubectl:1.30 -n des rollout status deploy/quarkus-demo --timeout=180s
         '''
       }
     }
-  }
 
   post {
     success {
