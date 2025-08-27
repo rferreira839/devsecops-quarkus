@@ -1,11 +1,16 @@
 pipeline {
   agent any
-  options { timestamps(); ansiColor('xterm'); skipDefaultCheckout false }
+
+  options {
+    timestamps()
+    ansiColor('xterm')
+    skipDefaultCheckout false
+  }
 
   parameters {
     booleanParam(name: 'SKIP_SAST', defaultValue: false, description: 'Pular Semgrep')
-    booleanParam(name: 'SKIP_DC', defaultValue: false, description: 'Pular OWASP Dependency-Check')
-    booleanParam(name: 'DEBUG', defaultValue: true, description: 'Traçar comandos (set -x)')
+    booleanParam(name: 'SKIP_DC',   defaultValue: false, description: 'Pular OWASP Dependency-Check')
+    booleanParam(name: 'DEBUG',     defaultValue: true,  description: 'Traçar comandos (set -x)')
   }
 
   environment {
@@ -16,7 +21,7 @@ pipeline {
     TRIVY_SEVERITY  = 'HIGH,CRITICAL'
     SEMGREP_CONFIG  = 'p/ci'
 
-    // Defina se estiver atrás de proxy:
+    // Preencha se estiver atrás de proxy corporativo (senão deixe vazio)
     HTTP_PROXY  = ''
     HTTPS_PROXY = ''
     NO_PROXY    = 'localhost,127.0.0.1,cluster.local,.svc'
@@ -24,7 +29,9 @@ pipeline {
 
   stages {
     stage('Checkout') {
-      steps { checkout scm }
+      steps {
+        checkout scm
+      }
     }
 
     stage('Resolve Paths') {
@@ -32,6 +39,7 @@ pipeline {
         sh '''#!/usr/bin/env bash
           set -Eeuo pipefail
           [[ "${DEBUG:-}" == "true" ]] && set -x
+
           if [ -f app/pom.xml ]; then SRC_DIR="app"; else SRC_DIR="."; fi
           echo "$SRC_DIR" > .srcdir
           echo "[Resolve] SRC_DIR=$SRC_DIR"
@@ -49,8 +57,8 @@ pipeline {
           SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
           echo "[Maven] SRC_DIR=$SRC_DIR"
 
-          # 1) Cria um container Maven efêmero e injeta o workspace via tar (sem bind de host)
           CID="mvn-$RANDOM-$RANDOM"
+          # Envia o workspace ao container Maven, compila e traz de volta o target/
           tar -C "$PWD" -cf - . | docker run -i --name "$CID" maven:3.9-eclipse-temurin-17 \
             bash -lc '
               set -Eeuo pipefail
@@ -60,7 +68,6 @@ pipeline {
               mvn -B -DskipTests=false clean package
             '
 
-          # 2) Copia de volta o target/ para o workspace do Jenkins
           mkdir -p "$SRC_DIR"
           docker cp "$CID":/work/"$SRC_DIR"/target "$SRC_DIR"/
           docker rm "$CID" >/dev/null 2>&1 || true
@@ -79,27 +86,24 @@ pipeline {
       }
     }
 
-      post {
-        always {
-          script {
-            def srcdir = fileExists('.srcdir') ? readFile('.srcdir').trim() : '.'
-            junit allowEmptyResults: true, testResults: "${srcdir}/**/surefire-reports/*.xml"
-          }
-        }
-      }
-    }
-
     stage('Build Docker Image') {
       steps {
         sh '''#!/usr/bin/env bash
           set -Eeuo pipefail
           [[ "${DEBUG:-}" == "true" ]] && set -x
+
           echo "[Image] Contexto: $PWD"
           if [ -f docker/Dockerfile ]; then DF="docker/Dockerfile";
           elif [ -f Dockerfile ]; then DF="Dockerfile";
           else echo "[ERRO] Dockerfile nao encontrado"; ls -la; exit 2; fi
           echo "[Image] Dockerfile: $DF"
-          tar -C "$PWD" -cf - . | docker build --progress=plain -t "${IMAGE_NAME}:${IMAGE_TAG}" -f "$DF" -
+
+          # Envia o contexto por STDIN; independe de path do host
+          tar -C "$PWD" -cf - . | docker build --progress=plain \
+            -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+            -f "$DF" \
+            -
+
           docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_LOCAL}"
         '''
       }
@@ -109,16 +113,17 @@ pipeline {
       when { expression { return !params.SKIP_SAST } }
       steps {
         script {
-          boolean markUnstable = true // mude p/ false se quiser falhar duro em erro de infra
+          boolean markUnstable = true // mude para false se quiser falhar duro em erro de infra
           try {
             sh '''#!/usr/bin/env bash
               set -Eeuo pipefail
               [[ "${DEBUG:-}" == "true" ]] && set -x
+
               SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
               echo "[Semgrep] SRC_DIR=$SRC_DIR"
               echo "[Semgrep] Proxy: HTTP=${HTTP_PROXY:-<none>} HTTPS=${HTTPS_PROXY:-<none>} NO_PROXY=${NO_PROXY:-<none>}"
 
-              run_semgrep() {
+              run_semgrep () {
                 tar -C "$SRC_DIR" -cf - . | docker run --rm -i \
                   -e SEMGREP_SEND_METRICS=off \
                   -e HTTP_PROXY="${HTTP_PROXY}" -e HTTPS_PROXY="${HTTPS_PROXY}" -e NO_PROXY="${NO_PROXY}" \
@@ -136,7 +141,7 @@ pipeline {
             '''
           } catch (err) {
             if (markUnstable) {
-              echo "[Semgrep] Erro de infraestrutura (RC=2?). Marcando UNSTABLE e seguindo. Detalhe: ${err}"
+              echo "[Semgrep] Erro de infraestrutura. Marcando UNSTABLE e seguindo. Detalhe: ${err}"
               currentBuild.result = 'UNSTABLE'
             } else {
               error "[Semgrep] Falha: ${err}"
@@ -155,13 +160,12 @@ pipeline {
             sh '''#!/usr/bin/env bash
               set -Eeuo pipefail
               [[ "${DEBUG:-}" == "true" ]] && set -x
+
               SRC_DIR=$(cat .srcdir 2>/dev/null || echo .)
               echo "[DC] SRC_DIR=$SRC_DIR"
               mkdir -p reports
               CID="dc-$RANDOM-$RANDOM"
-              echo "[DC] Container: $CID"
 
-              # roda sem bind de host; copia report depois
               tar -C "$SRC_DIR" -cf - . | docker run -i --name "$CID" \
                 -e HTTP_PROXY="${HTTP_PROXY}" -e HTTPS_PROXY="${HTTPS_PROXY}" -e NO_PROXY="${NO_PROXY}" \
                 owasp/dependency-check:latest \
@@ -174,7 +178,8 @@ pipeline {
 
               docker cp "$CID":/report/. ./reports/
               docker rm "$CID" >/dev/null 2>&1 || true
-              echo "[DC] Relatórios copiados:"
+
+              echo "[DC] Relatorios copiados:"
               ls -la ./reports || true
             '''
           } catch (err) {
@@ -190,8 +195,11 @@ pipeline {
       post {
         always {
           publishHTML(target: [
-            allowMissing: true, alwaysLinkToLastBuild: true, keepAll: true,
-            reportDir: 'reports', reportFiles: 'dependency-check-report.html',
+            allowMissing: true,
+            alwaysLinkToLastBuild: true,
+            keepAll: true,
+            reportDir: 'reports',
+            reportFiles: 'dependency-check-report.html',
             reportName: 'Dependency-Check Report'
           ])
         }
