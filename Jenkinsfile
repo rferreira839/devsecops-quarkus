@@ -5,6 +5,9 @@ pipeline {
     choice(name: 'GATE_LEVEL',
           choices: ['none','critical','high+critical'],
           description: 'Nível que deve falhar o build se houver vulnerabilidades')
+    booleanParam(name: 'PROMOTE_TO_PRD', 
+                defaultValue: false, 
+                description: 'Após deploy em DES, promover automaticamente para PRD?')
   }
   environment {
     REGISTRY_PUSH = 'host.docker.internal:5112'     // push feito pelo Jenkins
@@ -154,6 +157,47 @@ pipeline {
     }
 
   }
+    stage('Aprovar promoção para PRD') {
+      when { expression { return (params.PROMOTE_TO_PRD && (params.TARGET_ENV == 'des')) } }
+      steps {
+        script {
+          // janela de aprovação manual (timeout = 15 min)
+          timeout(time: 15, unit: 'MINUTES') {
+            input message: "Promover ${env.IMG_PULL} para PRD?"
+          }
+        }
+      }
+    }
+
+    stage('Deploy PRD (Promoção)') {
+      when { expression { return (params.PROMOTE_TO_PRD && (params.TARGET_ENV == 'des')) } }
+      steps {
+        sh '''
+          set -eux
+          NS="prd"
+          KCFG="${KCFG:-/var/jenkins_home/.kube/config}"
+          WS="${WORKSPACE}"
+
+          # Garante manifests aplicados (idempotente)
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n "$NS" get deploy/quarkus-demo \
+            || docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+                bitnami/kubectl:1.30 apply -k "$WS/k8s/overlays/$NS"
+
+          # Descobre o nome do container (ex.: "quarkus")
+          CONTAINER=$(docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n "$NS" get deploy/quarkus-demo \
+            -o jsonpath='{.spec.template.spec.containers[0].name}')
+
+          # Usa a MESMA imagem que já foi implantada em DES (IMG_PULL aponta para k3d-registry.localhost:5000/...:tag)
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n "$NS" set image deploy/quarkus-demo ${CONTAINER}=${IMG_PULL}
+
+          docker run --rm --user 0 --volumes-from jenkins -e KUBECONFIG=${KCFG} \
+            bitnami/kubectl:1.30 -n "$NS" rollout status deploy/quarkus-demo --timeout=180s
+        '''
+      }
+    }
 
   post {
     success {
