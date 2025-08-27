@@ -2,7 +2,9 @@ pipeline {
   agent any
   options { timestamps() }
   parameters {
-    choice(name: 'TARGET_ENV', choices: ['des','prd'], description: 'Ambiente de destino')
+    choice(name: 'GATE_LEVEL',
+          choices: ['none','critical','high+critical'],
+          description: 'Nível que deve falhar o build se houver vulnerabilidades')
   }
   environment {
     REGISTRY_PUSH = 'host.docker.internal:5112'     // push feito pelo Jenkins
@@ -68,10 +70,12 @@ pipeline {
     }
 
     stage('Scan Image (Trivy)') {
-      options { timeout(time: 25, unit: 'MINUTES') } // margem confortável
+      options { timeout(time: 25, unit: 'MINUTES') }
       steps {
         sh '''
           set -eux
+
+          # 1) Relatório sempre (não falha o build)
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v trivy-cache:/root/.cache/ \
@@ -82,9 +86,44 @@ pipeline {
             --timeout 20m \
             --exit-code 0 \
             --no-progress ${IMG_PUSH}
+
+          # 2) Gate opcional (falha o build se achar findings no nível escolhido)
+          case "${GATE_LEVEL:-none}" in
+            "none")
+              echo "Trivy Gate: desativado"
+              ;;
+            "critical")
+              docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v trivy-cache:/root/.cache/ \
+                -e TRIVY_OFFLINE_SCAN=true \
+                aquasec/trivy:latest image \
+                --scanners vuln \
+                --severity CRITICAL \
+                --timeout 20m \
+                --exit-code 1 \
+                --no-progress ${IMG_PUSH}
+              ;;
+            "high+critical")
+              docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                -v trivy-cache:/root/.cache/ \
+                -e TRIVY_OFFLINE_SCAN=true \
+                aquasec/trivy:latest image \
+                --scanners vuln \
+                --severity HIGH,CRITICAL \
+                --timeout 20m \
+                --exit-code 1 \
+                --no-progress ${IMG_PUSH}
+              ;;
+            *)
+              echo "Valor inválido em GATE_LEVEL: ${GATE_LEVEL}"; exit 2
+              ;;
+          esac
         '''
       }
     }
+
 
     stage('Deploy') {
       steps {
