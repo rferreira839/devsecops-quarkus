@@ -56,11 +56,11 @@ pipeline {
       steps {
         sh '''
           set -eux
-          # baixa e guarda os DBs num volume persistente (acelera execuções seguintes)
-          docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest \
-            --download-db-only --no-progress
-          docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest \
-            --download-java-db-only --no-progress
+          # baixa os DBs no volume persistente (usa o subcomando "image")
+          docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest image \
+            --download-db-only --no-progress ${IMG_PUSH}
+          docker run --rm -v trivy-cache:/root/.cache/ aquasec/trivy:latest image \
+            --download-java-db-only --no-progress ${IMG_PUSH}
         '''
       }
     }
