@@ -42,7 +42,9 @@ pipeline {
       steps {
         sh '''
           set -eux
-          docker build -t ${IMAGE_FULL} .
+          docker build -t ${IMAGE_FULL} \
+            -f /var/jenkins_home/workspace/devsecops-quarkus/docker/Dockerfile \
+              /var/jenkins_home/workspace/devsecops-quarkus
           docker push ${IMAGE_FULL}
         '''
       }
